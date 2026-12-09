@@ -1,0 +1,77 @@
+name: ci
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  format:
+    name: format (changed lines)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install clang-format
+        # Pinned so CI and local runs produce identical output.
+        run: pip install "clang-format==22.1.8"
+
+      - name: Check formatting of changed lines only
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          base_sha=$(git merge-base "origin/${BASE_REF}" HEAD)
+          git clang-format --diff "${base_sha}" -- .
+
+  linux-desktop:
+    name: build (Ubuntu desktop)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        # Mirrors the Debian/Ubuntu dependency list in README.md.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            ninja-build \
+            libpng-dev \
+            libjpeg-dev \
+            libfmt-dev \
+            libsdl2-dev \
+            libfreetype-dev \
+            zlib1g-dev
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install CMake 3.31
+        # The runner image ships an older CMake; the project requires >= 3.31.
+        run: |
+          pip install "cmake~=3.31"
+          cmake --version
+
+      - name: Configure
+        run: cmake --preset linux-x86-64
+
+      - name: Build
+        run: cmake --build --preset linux-x86-64-dbg
+
+      # Hook for the test suite added in a follow-up change:
+      # - name: Test
+      #   run: ctest --preset linux-x86-64-dbg --output-on-failure
