@@ -17,10 +17,13 @@
 #include "theme.h"
 #include "toast.h"
 
+#include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <thread>
 
 #if USE_DESKTOP
 #include "desktop_simulator_frame.h"
@@ -274,6 +277,13 @@ int Application::run() {
 
     lv_init();
 
+    // LVGL 9.5's lv_delay_ms() busy-waits unless a delay callback is
+    // registered. The fbdev/DRM drivers only set the tick callback, so install
+    // a real sleep here; the desktop simulator replaces it with SDL_Delay.
+    lv_delay_set_cb([](uint32_t ms) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+    });
+
     AssetManager assets;
     for (const auto& root : assets.roots()) {
         LOG_INFO("asset root: {}", root.string());
@@ -341,8 +351,13 @@ int Application::run() {
            && simulator_frame.process_events()
 #endif
     ) {
-        lv_timer_handler();
-        lv_delay_ms(5);
+        // Sleep until the next LVGL timer is due, clamped to 1..5 ms so input
+        // latency stays the same while an idle loop no longer spins a core.
+        uint32_t time_until_next = lv_timer_handler();
+        if (time_until_next == LV_NO_TIMER_READY) {
+            time_until_next = 5;
+        }
+        lv_delay_ms(std::clamp<uint32_t>(time_until_next, 1, 5));
     }
 
     if (quit_observer) {
